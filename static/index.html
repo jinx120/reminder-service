@@ -13,88 +13,75 @@
     <h1>Reminders</h1>
     <button id="theme-toggle" class="icon-button" type="button"
             title="Toggle light/dark" aria-label="Toggle light/dark">◐</button>
-    <button id="help-button" class="icon-button" type="button"
-            title="Keyboard shortcuts" aria-label="Keyboard shortcuts">?</button>
   </div>
 
-  <form class="panel" id="create-form">
-    <div class="field">
-      <label for="title">Title</label>
-      <input id="title" name="title" required maxlength="200" placeholder="Take the bins out">
+  <form class="panel" id="add-form" autocomplete="off">
+    <label for="text">What should I remind you about?</label>
+    <input id="text" maxlength="400" enterkeyhint="done"
+           placeholder="take the bins out every tuesday at 7pm">
+
+    <div class="chips" data-kind="when" role="group" aria-label="When">
+      <button type="button" data-phrase="in 1 hour">1 hour</button>
+      <button type="button" data-phrase="tonight">Tonight</button>
+      <button type="button" data-phrase="tomorrow">Tomorrow</button>
+      <button type="button" data-phrase="this weekend">Weekend</button>
+      <button type="button" data-phrase="next week">Next week</button>
     </div>
-    <div class="field">
-      <label for="note">Note (optional)</label>
-      <textarea id="note" name="note" maxlength="2000"></textarea>
+    <div class="chips" data-kind="repeat" role="group" aria-label="Repeat">
+      <button type="button" data-phrase="every day">🔁 Daily</button>
+      <button type="button" data-phrase="every weekday">Weekdays</button>
+      <button type="button" data-phrase="every week">Weekly</button>
+      <button type="button" data-phrase="every month">Monthly</button>
     </div>
-    <div class="field">
-      <label for="due_at">Due</label>
-      <input id="due_at" name="due_at" required maxlength="100"
-             placeholder="tomorrow at 9am, in 2 hours, or 2026-08-20 18:00">
-      <p class="hint" id="due-hint">Times are read in the server timezone.</p>
-    </div>
-    <div class="row">
-      <div class="field">
-        <label for="recurrence">Repeat (optional)</label>
-        <select id="recurrence" name="recurrence">
-          <option value="">Does not repeat</option>
-          <option value="FREQ=DAILY">Every day</option>
-          <option value="FREQ=DAILY;INTERVAL=3">Every 3 days</option>
-          <option value="FREQ=WEEKLY">Every week</option>
-          <option value="FREQ=WEEKLY;BYDAY=MO,WE,FR">Mon / Wed / Fri</option>
-          <option value="FREQ=MONTHLY">Every month</option>
-          <option value="FREQ=YEARLY">Every year</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="recur_from">Repeat counts from</label>
-        <select id="recur_from" name="recur_from">
-          <option value="schedule">The scheduled time</option>
-          <option value="completion">When I complete it</option>
-        </select>
-      </div>
-    </div>
-    <div class="row">
-      <div class="field">
-        <label for="retry_interval_min">Retry every (min)</label>
-        <input id="retry_interval_min" name="retry_interval_min" type="number"
-               min="1" max="1440" value="15">
-      </div>
-      <div class="field">
-        <label for="max_retries">Max sends</label>
-        <input id="max_retries" name="max_retries" type="number" min="1" max="100" value="4">
-      </div>
-    </div>
-    <div class="actions">
-      <button class="primary" id="submit-button" type="submit">Add reminder</button>
-      <button class="ghost" id="cancel-edit" type="button" hidden>Cancel</button>
-    </div>
+
+    <p id="preview" aria-live="polite" hidden></p>
+    <button class="primary" type="submit" disabled>Add</button>
   </form>
 
-  <div class="toolbar">
-    <input id="search" type="search" placeholder="Filter (press /)" aria-label="Filter reminders">
-    <button id="refresh" class="ghost" type="button">Refresh</button>
-  </div>
-
   <div id="groups">
-    <section class="group" data-group="overdue" hidden><h2>Overdue</h2><div class="cards"></div></section>
+    <section class="group" data-group="due" hidden><h2>Now</h2><div class="cards"></div></section>
     <section class="group" data-group="today" hidden><h2>Today</h2><div class="cards"></div></section>
-    <section class="group" data-group="upcoming" hidden><h2>Upcoming</h2><div class="cards"></div></section>
-    <section class="group" data-group="done" hidden><h2>Done &amp; expired</h2><div class="cards"></div></section>
+    <section class="group" data-group="upcoming" hidden><h2>Coming up</h2><div class="cards"></div></section>
+    <section class="group" data-group="missed" hidden><h2>Missed</h2><div class="cards"></div></section>
+    <details class="group" data-group="done" hidden><summary>Done</summary><div class="cards"></div></details>
   </div>
-  <p class="empty" id="empty" hidden>Nothing here.</p>
+  <p class="empty" id="empty" hidden>Nothing to remember. Nice.</p>
 </main>
 
 <div id="toasts" aria-live="polite"></div>
 
-<dialog id="shortcuts">
-  <h2>Keyboard shortcuts</h2>
-  <ul>
-    <li><kbd>n</kbd> <span>New reminder</span></li>
-    <li><kbd>/</kbd> <span>Filter the list</span></li>
-    <li><kbd>Esc</kbd> <span>Close / cancel editing</span></li>
-    <li><kbd>?</kbd> <span>This help</span></li>
-  </ul>
-  <div class="actions"><button class="ghost" id="shortcuts-close" type="button">Close</button></div>
+<dialog id="edit-dialog">
+  <form id="edit-form" method="dialog">
+    <div class="field"><label for="e-title">Reminder</label>
+      <input id="e-title" name="title" required maxlength="200"></div>
+    <div class="field"><label for="e-when">When</label>
+      <input id="e-when" name="when" type="datetime-local" required></div>
+    <div class="field"><label for="e-repeat">Repeat</label>
+      <select id="e-repeat" name="repeat">
+        <option value="">Doesn't repeat</option>
+        <option value="FREQ=DAILY">Every day</option>
+        <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">Every weekday</option>
+        <option value="FREQ=WEEKLY">Every week</option>
+        <option value="FREQ=WEEKLY;INTERVAL=2">Every other week</option>
+        <option value="FREQ=MONTHLY">Every month</option>
+        <option value="FREQ=YEARLY">Every year</option>
+      </select></div>
+    <label class="check" id="e-after-row"><input id="e-after" name="after" type="checkbox">
+      Count the next one from when I finish</label>
+    <div class="field"><label for="e-nudge">If I don't answer</label>
+      <select id="e-nudge" name="nudge">
+        <option value="15x1">Remind me once, that's it</option>
+        <option value="15x4">Ask again every 15 min, 4 times</option>
+        <option value="15x100">Keep asking until I do it</option>
+      </select></div>
+    <div class="field"><label for="e-note">Note</label>
+      <textarea id="e-note" name="note" maxlength="2000"></textarea></div>
+    <div class="actions">
+      <button class="primary" type="submit">Save</button>
+      <button class="ghost" id="edit-cancel" type="button">Cancel</button>
+      <button class="danger" id="edit-delete" type="button">Delete</button>
+    </div>
+  </form>
 </dialog>
 
 <script src="/app.js"></script>

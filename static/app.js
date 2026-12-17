@@ -1,12 +1,15 @@
 const API = "/api/reminders";
 const POLL_MS = 10000;
 const UNDO_MS = 6000;
+const PREVIEW_MS = 200;
 
 let config = { timezone: "UTC", default_snooze_min: 15, max_snoozes: 20 };
 let reminders = [];
-let editingId = null;
-let filterText = "";
+let editing = null;                 // the reminder open in the edit dialog
 const pendingDeletes = new Map();   // id -> timeout handle
+const picked = { when: "", repeat: "" };   // phrases chosen with the chips
+
+const $ = (id) => document.getElementById(id);
 
 // --- formatting ----------------------------------------------------------
 
@@ -40,29 +43,15 @@ function formatRelative(iso, now = new Date()) {
   return "";
 }
 
-const FREQ_NOUNS = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" };
-const DAY_NAMES = {
-  MO: "Mon", TU: "Tue", WE: "Wed", TH: "Thu", FR: "Fri", SA: "Sat", SU: "Sun",
-};
-
-/** "FREQ=WEEKLY;BYDAY=MO,WE" -> "every week on Mon, Wed". */
-function describeRecurrence(rule) {
-  if (!rule) return "";
+/** Wall clock in the server's zone, in the shape datetime-local wants. */
+function toLocalInput(iso) {
   const parts = Object.fromEntries(
-    rule.split(";").filter(Boolean).map((chunk) => {
-      const [key, value] = chunk.split("=");
-      return [key.toUpperCase(), (value || "").toUpperCase()];
-    })
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: config.timezone, hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    }).formatToParts(new Date(iso)).map((p) => [p.type, p.value])
   );
-  const noun = FREQ_NOUNS[parts.FREQ];
-  if (!noun) return rule;
-  const interval = Number(parts.INTERVAL || 1);
-  let text = interval === 1 ? `every ${noun}` : `every ${interval} ${noun}s`;
-  if (parts.BYDAY) {
-    const days = parts.BYDAY.split(",").map((code) => DAY_NAMES[code] || code);
-    text += ` on ${days.join(", ")}`;
-  }
-  return text;
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
 }
 
 // --- toasts --------------------------------------------------------------
@@ -98,17 +87,26 @@ async function reportFailure(response, fallback) {
 
 // --- data ----------------------------------------------------------------
 
+async function send(url, method, body) {
+  return fetch(url, {
+    method,
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+}
+
 async function loadConfig() {
   const response = await fetch("/api/config");
-  if (!response.ok) return;
-  config = await response.json();
-  const hint = document.getElementById("due-hint");
-  hint.textContent =
-    `Times are read in ${config.timezone}. Try "tomorrow at 9am" or "in 2 hours".`;
+  if (response.ok) config = await response.json();
 }
 
 async function loadReminders() {
-  const response = await fetch(API);
+  let response;
+  try {
+    response = await fetch(API);
+  } catch {
+    return;                         // offline blip; the next poll retries
+  }
   if (!response.ok) {
     toast("Could not load reminders.", { error: true });
     return;
@@ -117,39 +115,123 @@ async function loadReminders() {
   render();
 }
 
+// --- adding --------------------------------------------------------------
+
+/** The chips are just words added to the sentence, so there is one reading of it. */
+function sentence() {
+  const text = $("text").value.trim();
+  return text && [text, picked.repeat, picked.when].filter(Boolean).join(" ");
+}
+
+let previewTimer = null;
+let previewSeq = 0;
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(updatePreview, PREVIEW_MS);
+  $("add-form").querySelector(".primary").disabled = !$("text").value.trim();
+}
+
+async function updatePreview() {
+  const preview = $("preview");
+  const text = sentence();
+  const seq = ++previewSeq;
+  if (!text) {
+    preview.hidden = true;
+    return;
+  }
+  const response = await send("/api/quick/preview", "POST", { text });
+  const body = await response.json().catch(() => null);
+  if (seq !== previewSeq) return;   // a newer keystroke already answered
+  preview.hidden = false;
+  preview.classList.toggle("error", !response.ok);
+  if (!response.ok) {
+    preview.textContent = typeof body?.detail === "string" ? body.detail : "I can't read that.";
+    return;
+  }
+  preview.replaceChildren(
+    span(body.title || "…what?", "title"),
+    span(`🕐 ${body.when_text}`),
+  );
+  if (body.repeat_text) preview.append(span(`🔁 ${body.repeat_text}`));
+  if (body.assumed) preview.append(span("No time given, so an hour from now", "muted"));
+}
+
+function pickChip(event) {
+  const button = event.target.closest("button");
+  if (!button) return;
+  const group = event.currentTarget;
+  const kind = group.dataset.kind;
+  picked[kind] = picked[kind] === button.dataset.phrase ? "" : button.dataset.phrase;
+  paintChips();
+  schedulePreview();
+}
+
+function paintChips() {
+  for (const button of document.querySelectorAll(".chips button")) {
+    const on = picked[button.parentElement.dataset.kind] === button.dataset.phrase;
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
+async function addReminder(event) {
+  event.preventDefault();
+  const text = sentence();
+  const button = event.target.querySelector(".primary");
+  if (!text || button.disabled) return;
+  button.disabled = true;           // guard against a double tap
+  const response = await send("/api/quick", "POST", { text });
+  if (!response.ok) {
+    button.disabled = false;
+    return reportFailure(response, "Could not add that.");
+  }
+  const saved = await response.json();
+  toast(`Added “${saved.title}” for ${formatAbsolute(saved.due_at)}.`, {
+    actionLabel: "Undo",
+    onAction: async () => {
+      await send(`${API}/${saved.id}`, "DELETE");
+      loadReminders();
+    },
+  });
+  $("text").value = "";
+  picked.when = picked.repeat = "";
+  paintChips();
+  clearTimeout(previewTimer);
+  previewSeq++;
+  $("preview").hidden = true;
+  loadReminders();
+}
+
 // --- rendering -----------------------------------------------------------
 
 function groupOf(reminder, now) {
+  if (reminder.status === "expired") return "missed";
   if (reminder.status !== "pending") return "done";
   const due = new Date(reminder.due_at);
-  if (due < now) return "overdue";
+  if (due < now) return "due";
   return dayKey(due) === dayKey(now) ? "today" : "upcoming";
-}
-
-function matchesFilter(reminder) {
-  if (!filterText) return true;
-  const haystack = `${reminder.title} ${reminder.note || ""}`.toLowerCase();
-  return haystack.includes(filterText);
 }
 
 function render() {
   const now = new Date();
-  const buckets = { overdue: [], today: [], upcoming: [], done: [] };
+  const buckets = { due: [], today: [], upcoming: [], missed: [], done: [] };
   for (const reminder of reminders) {
-    if (pendingDeletes.has(reminder.id)) continue;
-    if (!matchesFilter(reminder)) continue;
-    buckets[groupOf(reminder, now)].push(reminder);
+    if (!pendingDeletes.has(reminder.id)) buckets[groupOf(reminder, now)].push(reminder);
   }
-
+  for (const key of ["due", "today", "upcoming"]) {
+    buckets[key].sort((a, b) => new Date(a.due_at) - new Date(b.due_at));
+  }
+  for (const key of ["missed", "done"]) {
+    buckets[key].sort((a, b) => new Date(b.due_at) - new Date(a.due_at));
+  }
   let total = 0;
   for (const section of document.querySelectorAll(".group")) {
     const bucket = buckets[section.dataset.group];
-    const cards = section.querySelector(".cards");
-    cards.replaceChildren(...bucket.map((r) => buildCard(r, now)));
+    section.querySelector(".cards").replaceChildren(...bucket.map((r) => buildCard(r, now)));
     section.hidden = bucket.length === 0;
     total += bucket.length;
   }
-  document.getElementById("empty").hidden = total > 0;
+  $("empty").hidden = total > 0;
 }
 
 function span(text, className) {
@@ -161,6 +243,7 @@ function span(text, className) {
 
 function actionButton(label, className, handler) {
   const button = document.createElement("button");
+  button.type = "button";
   button.textContent = label;
   if (className) button.className = className;
   button.addEventListener("click", handler);
@@ -168,76 +251,78 @@ function actionButton(label, className, handler) {
 }
 
 function buildCard(reminder, now) {
+  const group = groupOf(reminder, now);
   const card = document.createElement("div");
-  card.className = `card ${reminder.status}`;
-  if (reminder.status === "pending" && new Date(reminder.due_at) < now) {
-    card.classList.add("is-overdue");
-  }
-
-  const head = document.createElement("div");
-  head.className = "card-head";
-  head.append(span(reminder.title, "title"));
-  if (reminder.recurrence) {
-    head.append(span(describeRecurrence(reminder.recurrence), "badge repeat"));
-  }
-  head.append(span(reminder.status, "badge"));
-  card.append(head);
-
-  if (reminder.note) {
-    const note = document.createElement("p");
-    note.className = "note";
-    note.textContent = reminder.note;
-    card.append(note);
-  }
+  card.className = `card ${group}`;
+  card.append(span(reminder.title, "title"));
+  if (reminder.note) card.append(span(reminder.note, "note"));
 
   const meta = document.createElement("div");
   meta.className = "meta";
-  meta.append(
-    span(formatRelative(reminder.due_at, now), "relative"),
-    span(formatAbsolute(reminder.due_at)),
-    span(`sent ${reminder.retry_count}/${reminder.max_retries}`),
-    span(`every ${reminder.retry_interval_min}m`),
-  );
-  if (reminder.snooze_count > 0) {
-    meta.append(span(`snoozed ${reminder.snooze_count}×`));
+  meta.append(span(formatAbsolute(reminder.due_at)));
+  if (reminder.status === "pending") {
+    meta.append(span(formatRelative(reminder.due_at, now), "relative"));
   }
+  if (reminder.repeat_text) meta.append(span(`🔁 ${reminder.repeat_text}`));
   card.append(meta);
 
   const actions = document.createElement("div");
   actions.className = "actions";
   if (reminder.status === "pending") {
+    actions.append(actionButton("✅ Done", null, () => completeReminder(reminder)));
+    if (group === "due") {
+      actions.append(
+        actionButton("💤 1 hour", null, () => snoozeReminder(reminder, "1h")),
+        actionButton("Tomorrow", null, () => snoozeReminder(reminder, "tomorrow")),
+      );
+    }
+    actions.append(actionButton("Edit", "ghost", () => openEdit(reminder)));
+  } else {
     actions.append(
-      actionButton("✅ Done", null, () => completeReminder(reminder)),
-      actionButton(`💤 ${config.default_snooze_min}m`, null, () => snoozeReminder(reminder)),
-      actionButton("Edit", "ghost", () => startEdit(reminder)),
+      actionButton("Remind me again", null, () => remindAgain(reminder)),
+      actionButton("Delete", "danger", () => deleteReminder(reminder)),
     );
   }
-  actions.append(actionButton("Delete", "danger", () => deleteReminder(reminder)));
   card.append(actions);
-
   return card;
 }
 
 // --- actions -------------------------------------------------------------
 
 async function completeReminder(reminder) {
-  const response = await fetch(`${API}/${reminder.id}/complete`, { method: "POST" });
+  const response = await send(`${API}/${reminder.id}/complete`, "POST");
   if (!response.ok) return reportFailure(response, "Could not complete that reminder.");
   const updated = await response.json();
-  toast(
-    updated.status === "pending"
-      ? `Done — next on ${formatAbsolute(updated.due_at)}.`
-      : `Done: ${updated.title}`
-  );
+  toast(updated.status === "pending"
+    ? `Done. Next one: ${formatAbsolute(updated.due_at)}.`
+    : `Done: ${updated.title}`);
   loadReminders();
 }
 
-async function snoozeReminder(reminder) {
-  const response = await fetch(`${API}/${reminder.id}/snooze`, { method: "POST" });
+async function snoozeReminder(reminder, duration) {
+  const response = await send(`${API}/${reminder.id}/snooze`, "POST", { duration });
   if (!response.ok) return reportFailure(response, "Could not snooze that reminder.");
   const updated = await response.json();
-  toast(`Snoozed until ${formatAbsolute(updated.due_at)}.`);
+  toast(`I'll ask again ${formatAbsolute(updated.due_at)}.`);
   loadReminders();
+}
+
+/** A finished reminder can't be reopened, so make a fresh copy and drop the old one. */
+async function remindAgain(reminder) {
+  const response = await send(API, "POST", {
+    title: reminder.title,
+    note: reminder.note,
+    due_at: "in 1 hour",
+    retry_interval_min: reminder.retry_interval_min,
+    max_retries: reminder.max_retries,
+  });
+  if (!response.ok) return reportFailure(response, "Could not do that.");
+  await send(`${API}/${reminder.id}`, "DELETE");
+  await loadReminders();
+  const fresh = await response.json();
+  toast(`I'll remind you ${formatAbsolute(fresh.due_at)}.`, {
+    actionLabel: "Change", onAction: () => openEdit(fresh),
+  });
 }
 
 /** Deferred delete: the card goes now, the request goes in UNDO_MS. */
@@ -273,98 +358,59 @@ window.addEventListener("pagehide", () => {
   }
 });
 
-// --- the form ------------------------------------------------------------
+// --- editing -------------------------------------------------------------
 
-function form() {
-  return document.getElementById("create-form");
+/** Select `value`, adding an option when it isn't one of the presets, so that
+ *  editing never silently changes a rule made in chat or by Claude. */
+function choose(select, value, label) {
+  select.querySelector("option[data-extra]")?.remove();
+  if (![...select.options].some((option) => option.value === value)) {
+    const option = new Option(label, value);
+    option.dataset.extra = "";
+    select.add(option);
+  }
+  select.value = value;
 }
 
-/** Add an option for a rule the preset list does not contain (e.g. one
- *  created over MCP), so editing never silently drops it. */
-function ensureRecurrenceOption(rule) {
-  const select = document.getElementById("recurrence");
-  if (!rule || [...select.options].some((option) => option.value === rule)) return;
-  const option = document.createElement("option");
-  option.value = rule;
-  option.textContent = describeRecurrence(rule);
-  select.append(option);
+function openEdit(reminder) {
+  editing = reminder;
+  $("e-title").value = reminder.title;
+  $("e-when").value = toLocalInput(reminder.due_at);
+  choose($("e-repeat"), reminder.recurrence || "", reminder.repeat_text);
+  $("e-after").checked = reminder.recur_from === "completion";
+  choose($("e-nudge"), `${reminder.retry_interval_min}x${reminder.max_retries}`,
+    `Every ${reminder.retry_interval_min} min, ${reminder.max_retries} times`);
+  $("e-note").value = reminder.note || "";
+  syncAfter();
+  $("edit-dialog").showModal();
 }
 
-function startEdit(reminder) {
-  editingId = reminder.id;
-  const f = form();
-  f.title.value = reminder.title;
-  f.note.value = reminder.note || "";
-  f.due_at.value = new Date(reminder.due_at).toISOString();
-  ensureRecurrenceOption(reminder.recurrence);
-  f.recurrence.value = reminder.recurrence || "";
-  f.recur_from.value = reminder.recur_from;
-  f.retry_interval_min.value = reminder.retry_interval_min;
-  f.max_retries.value = reminder.max_retries;
-
-  document.getElementById("submit-button").textContent = "Save changes";
-  document.getElementById("cancel-edit").hidden = false;
-  f.scrollIntoView({ behavior: "smooth", block: "start" });
-  f.title.focus();
+/** "Count from when I finish" means nothing without a repeat, or with fixed weekdays. */
+function syncAfter() {
+  const rule = $("e-repeat").value;
+  const possible = rule !== "" && !rule.includes("BYDAY");
+  $("e-after-row").hidden = !possible;
+  if (!possible) $("e-after").checked = false;
 }
 
-function cancelEdit() {
-  editingId = null;
-  form().reset();
-  resetDefaults();
-  document.getElementById("submit-button").textContent = "Add reminder";
-  document.getElementById("cancel-edit").hidden = true;
-}
-
-async function submitForm(event) {
+async function saveEdit(event) {
   event.preventDefault();
-  const f = event.target;
-  const payload = {
-    title: f.title.value.trim(),
-    note: f.note.value.trim() || null,
-    due_at: f.due_at.value.trim(),
-    recurrence: f.recurrence.value || null,
-    recur_from: f.recur_from.value,
-    retry_interval_min: Number(f.retry_interval_min.value),
-    max_retries: Number(f.max_retries.value),
+  const [interval, sends] = $("e-nudge").value.split("x").map(Number);
+  const changes = {
+    title: $("e-title").value.trim(),
+    note: $("e-note").value.trim() || null,
+    recurrence: $("e-repeat").value || null,
+    recur_from: $("e-after").checked ? "completion" : "schedule",
+    retry_interval_min: interval,
+    max_retries: sends,
   };
-  if (!payload.due_at) {
-    toast("Give it a due time.", { error: true });
-    return;
-  }
-
-  const editing = editingId !== null;
-  const submitButton = document.getElementById("submit-button");
-  submitButton.disabled = true;   // guard against a double-click / double-Enter firing twice
-  try {
-    const response = await fetch(editing ? `${API}/${editingId}` : API, {
-      method: editing ? "PATCH" : "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      return reportFailure(response, "Could not save that reminder.");
-    }
-
-    const saved = await response.json();
-    // Echo the resolved time: a natural-language misparse has to be visible now,
-    // not days later as a reminder that never arrived.
-    toast(`${editing ? "Updated" : "Added"} “${saved.title}” for ${formatAbsolute(saved.due_at)}.`);
-    cancelEdit();
-    loadReminders();
-  } finally {
-    submitButton.disabled = false;
-  }
-}
-
-function resetDefaults() {
-  const inFifteen = new Date(Date.now() + 15 * 60 * 1000);
-  inFifteen.setSeconds(0, 0);
-  document.getElementById("due_at").value = inFifteen.toISOString();
-  document.getElementById("recurrence").value = "";
-  document.getElementById("recur_from").value = "schedule";
-  document.getElementById("retry_interval_min").value = 15;
-  document.getElementById("max_retries").value = 4;
+  // Only when it moved: setting a time restarts the nudges.
+  if ($("e-when").value !== toLocalInput(editing.due_at)) changes.due_at = $("e-when").value;
+  const response = await send(`${API}/${editing.id}`, "PATCH", changes);
+  if (!response.ok) return reportFailure(response, "Could not save that.");
+  $("edit-dialog").close();
+  toast("Saved.");
+  loadReminders();
 }
 
 // --- theme ---------------------------------------------------------------
@@ -391,55 +437,19 @@ function toggleTheme() {
 
 // --- wiring --------------------------------------------------------------
 
-function isTyping(target) {
-  return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
-
-function wireShortcuts() {
-  const dialog = document.getElementById("shortcuts");
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      if (dialog.open) dialog.close();
-      else if (editingId !== null) cancelEdit();
-      else if (document.activeElement === document.getElementById("search")) {
-        document.getElementById("search").blur();
-      }
-      return;
-    }
-    if (isTyping(event.target) || event.metaKey || event.ctrlKey || event.altKey) return;
-
-    if (event.key === "n") {
-      event.preventDefault();
-      cancelEdit();
-      document.getElementById("title").focus();
-    } else if (event.key === "/") {
-      event.preventDefault();
-      document.getElementById("search").focus();
-    } else if (event.key === "?") {
-      event.preventDefault();
-      dialog.showModal();
-    }
-  });
-  document.getElementById("help-button").addEventListener("click", () => dialog.showModal());
-  document.getElementById("shortcuts-close").addEventListener("click", () => dialog.close());
-}
-
-function wire() {
-  form().addEventListener("submit", submitForm);
-  document.getElementById("cancel-edit").addEventListener("click", cancelEdit);
-  document.getElementById("refresh").addEventListener("click", loadReminders);
-  document.getElementById("theme-toggle").addEventListener("click", toggleTheme);
-  document.getElementById("search").addEventListener("input", (event) => {
-    filterText = event.target.value.trim().toLowerCase();
-    render();
-  });
-  wireShortcuts();
-}
-
 async function start() {
   applyTheme(localStorage.getItem("theme"));
-  wire();
-  resetDefaults();
+  $("theme-toggle").addEventListener("click", toggleTheme);
+  $("add-form").addEventListener("submit", addReminder);
+  $("text").addEventListener("input", schedulePreview);
+  for (const group of document.querySelectorAll(".chips")) group.addEventListener("click", pickChip);
+  $("edit-form").addEventListener("submit", saveEdit);
+  $("e-repeat").addEventListener("change", syncAfter);
+  $("edit-cancel").addEventListener("click", () => $("edit-dialog").close());
+  $("edit-delete").addEventListener("click", () => {
+    $("edit-dialog").close();
+    deleteReminder(editing);
+  });
   await loadConfig();
   await loadReminders();
   setInterval(loadReminders, POLL_MS);

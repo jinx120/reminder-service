@@ -118,6 +118,12 @@ def parse_when(text: str, *, tz: str, now: datetime | None = None) -> datetime:
     else:
         return to_utc_naive(parsed) if parsed.tzinfo else from_local_naive(parsed, tz, strict=True)
 
+    # Our own grammar first: dateparser reads "friday at 6" as the 17th of June.
+    # Imported here because quickadd itself builds on this module.
+    from app.quickadd import parse_when_phrase
+    if (phrase := parse_when_phrase(text, tz=tz, now=now)) is not None:
+        return phrase
+
     normalised = _NEXT_WEEKDAY.sub(r"\1", text)
     parsed = dateparser.parse(
         normalised,

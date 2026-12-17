@@ -567,3 +567,13 @@ def test_search_reminders_rejects_an_unknown_status(session):
 def test_search_reminders_still_accepts_every_real_status(session):
     for status in ("pending", "acked", "expired"):
         assert service.search_reminders(session, "rent", status=status) == []
+
+
+def test_snoozing_one_occurrence_does_not_shift_the_series(session):
+    due = datetime(2026, 8, 15, 7, 0)
+    reminder = make_reminder(session, due_at=due, recurrence="FREQ=DAILY")
+    snooze_reminder(session, reminder.id, now=due)
+    snooze_reminder(session, reminder.id, now=due + timedelta(minutes=15))
+    rolled = complete_reminder(session, reminder.id, now=due + timedelta(minutes=40))
+    assert rolled.due_at == datetime(2026, 8, 16, 7, 0)
+    assert rolled.anchor_at is None

@@ -43,6 +43,10 @@ class Reminder(SQLModel, table=True):
     # Plain str column holding the enum value, same rule as `status`.
     recur_from: str = Field(default=RecurFrom.schedule.value)
     snooze_count: int = Field(default=0)
+    # Where the current occurrence was due before it was snoozed. NULL when it
+    # has not been. Repeats are computed from this, so snoozing one occurrence
+    # never shifts the rest of the series.
+    anchor_at: datetime | None = Field(default=None)
 
 
 class Notification(SQLModel, table=True):

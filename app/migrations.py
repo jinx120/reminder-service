@@ -4,7 +4,7 @@ from sqlalchemy import Engine, text
 
 logger = logging.getLogger("reminder.migrations")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Adding a column with a constant default is rewrite-free in SQLite, so this
 # is safe against the live database even with rows in it.
@@ -23,6 +23,8 @@ _STEP_1 = [
     )""",
     "CREATE INDEX IF NOT EXISTS ix_completions_reminder_id ON completions (reminder_id)",
 ]
+
+_STEP_2 = ["ALTER TABLE reminders ADD COLUMN anchor_at DATETIME"]
 
 
 def _columns(connection, table: str) -> set[str]:
@@ -45,7 +47,7 @@ def migrate(engine: Engine) -> int:
             return version
 
         existing = _columns(connection, "reminders")
-        for statement in _STEP_1:
+        for statement in _STEP_1 + _STEP_2:
             if statement.startswith("ALTER TABLE reminders ADD COLUMN"):
                 column = statement.split()[5]
                 if column in existing:

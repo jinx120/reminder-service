@@ -9,6 +9,9 @@ from app.db import Database
 from app.models import Completion, Notification, ReminderStatus
 from app.schemas import (
     ConfigRead,
+    QuickCreate,
+    QuickPreview,
+    QuickText,
     ReminderCreate,
     ReminderDetail,
     ReminderRead,
@@ -17,7 +20,8 @@ from app.schemas import (
     to_detail,
     to_read,
 )
-from app.timeutil import as_local_iso, utcnow
+from app.quickadd import describe_repeat, describe_when, parse_quick
+from app.timeutil import as_local_iso, as_utc_iso, utcnow
 
 router = APIRouter(prefix="/api", tags=["reminders"])
 
@@ -75,6 +79,36 @@ def create_reminder(
             tz=settings.timezone,
         )
     )
+
+
+@router.post("/quick/preview", response_model=QuickPreview)
+def preview_quick(payload: QuickText, settings: Settings = Depends(get_settings)):
+    """How a sentence would be read, without saving anything."""
+    quick = parse_quick(payload.text, tz=settings.timezone)
+    return QuickPreview(
+        title=quick.title,
+        due_at=as_utc_iso(quick.due_at),
+        when_text=describe_when(quick.due_at, tz=settings.timezone),
+        repeat_text=describe_repeat(quick.recurrence),
+        assumed=quick.assumed,
+    )
+
+
+@router.post("/quick", response_model=ReminderRead, status_code=201)
+def create_quick(
+    payload: QuickCreate,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    reminder, _ = service.quick_add(
+        session,
+        payload.text,
+        note=payload.note,
+        retry_interval_min=payload.retry_interval_min,
+        max_retries=payload.max_retries,
+        tz=settings.timezone,
+    )
+    return to_read(reminder)
 
 
 @router.get("/reminders", response_model=list[ReminderRead])

@@ -1,0 +1,24 @@
+[Unit]
+Description=Telegram reminder service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=reminder
+WorkingDirectory=/opt/reminder-service
+EnvironmentFile=/etc/reminder.env
+Environment=DB_PATH=/var/lib/reminder/reminders.db PYTHONUNBUFFERED=1
+StateDirectory=reminder
+# --workers 1 is mandatory: a second worker means a second scheduler and a
+# second polling loop, i.e. duplicate nags and a Telegram getUpdates conflict.
+# Localhost only: tailscale funnel is the way in.
+ExecStart=/opt/reminder-service/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

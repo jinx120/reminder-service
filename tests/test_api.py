@@ -247,3 +247,17 @@ def test_read_schema_is_backward_compatible(client):
     body = create(client).json()
     assert {"id", "title", "note", "due_at", "retry_interval_min", "max_retries",
             "status", "retry_count", "last_sent_at", "created_at"} <= set(body)
+
+
+def test_quick_preview_saves_nothing_and_quick_creates(client):
+    body = {"text": "take the bins out every tuesday at 7pm"}
+    preview = client.post("/api/quick/preview", json=body).json()
+    assert (preview["title"], preview["repeat_text"]) == ("Take the bins out", "every Tue")
+    assert client.get("/api/reminders").json() == []
+    created = client.post("/api/quick", json=body)
+    assert created.status_code == 201 and created.json()["due_at"] == preview["due_at"]
+
+
+def test_quick_without_a_subject_or_with_an_impossible_repeat_is_a_422(client):
+    assert client.post("/api/quick", json={"text": "tomorrow"}).status_code == 422
+    assert client.post("/api/quick/preview", json={"text": "x every 2 hours"}).status_code == 422

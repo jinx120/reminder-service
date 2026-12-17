@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 
 from app.models import Completion, Notification, Reminder
+from app.quickadd import describe_repeat
 from app.timeutil import as_utc_iso
 
 
@@ -14,6 +15,24 @@ class ReminderCreate(BaseModel):
     recur_from: str = Field(default="schedule")
     retry_interval_min: int = Field(default=15, ge=1, le=1440)
     max_retries: int = Field(default=4, ge=1, le=100)
+
+
+class QuickText(BaseModel):
+    text: str = Field(max_length=500)
+
+
+class QuickCreate(QuickText):
+    note: str | None = Field(default=None, max_length=2000)
+    retry_interval_min: int = Field(default=15, ge=1, le=1440)
+    max_retries: int = Field(default=4, ge=1, le=100)
+
+
+class QuickPreview(BaseModel):
+    title: str
+    due_at: str
+    when_text: str
+    repeat_text: str
+    assumed: bool
 
 
 class ReminderUpdate(BaseModel):
@@ -66,6 +85,7 @@ class ReminderRead(BaseModel):
     recurrence: str | None
     recur_from: str
     snooze_count: int
+    repeat_text: str
 
 
 class ReminderDetail(ReminderRead):
@@ -105,6 +125,7 @@ def to_read(reminder: Reminder) -> ReminderRead:
         recurrence=reminder.recurrence,
         recur_from=reminder.recur_from,
         snooze_count=reminder.snooze_count,
+        repeat_text=describe_repeat(reminder.recurrence),
     )
 
 

@@ -2,55 +2,42 @@
 
 A self-hosted reminder dashboard that nags you over Telegram until you tap **✅ Done**.
 
-- One FastAPI container: REST API, static dashboard, APScheduler tick, and a
+- One FastAPI process: REST API, static dashboard, APScheduler tick, and a
   long-polling Telegram bot, all on one asyncio loop.
-- SQLite, volume-mounted at `./data`, survives rebuilds.
+- SQLite.
 - No inbound network exposure needed for the bot (long polling, outbound only).
   Only the dashboard port is served, intended for a private/Tailscale network.
 
-## Setup
+## Using it
 
-1. Create a bot with [@BotFather](https://t.me/BotFather) (`/newbot`) and copy the token.
-2. Message your new bot once — Telegram will not let a bot open a chat with you.
-3. Find your chat id:
-   `curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates" | python3 -m json.tool`
-   (or message the bot while the service runs and grep the logs for `unauthorised chat`).
-4. `cp .env.example .env` and fill in `BOT_TOKEN` and `CHAT_ID`.
-5. `docker compose up -d --build`
-6. Dashboard: `http://<host>:8765/`
+Type or text one sentence: `take the bins out every tuesday at 7pm`,
+`call mom tomorrow at 9`, `check the oven in 20 minutes`. The dashboard previews
+how it was read; the bot replies with buttons to change it. `app/quickadd.py` is
+the parser and `tests/test_quickadd.py` lists the phrasings it handles.
 
-Without `BOT_TOKEN`/`CHAT_ID` the service still boots and logs what it *would*
-have sent — useful for local development.
+## Deployment
 
-## Deployment (current)
-
-Runs as CT 108 `reminder` on the Proxmox node **m91p** (Debian 13, unprivileged,
-2 cores / 2 GB / 8 GB, `onboot=1`).
+CT 108 `reminder` on Proxmox node **ib250mh** (Debian 13, unprivileged, 1 core /
+512 MB / 6 GB, `onboot=1`, `/dev/net/tun` passed through for Tailscale). Plain
+Python venv under systemd; no Docker.
 
 | | |
 |---|---|
-| LAN | `192.168.1.206` |
-| Tailscale | `reminder` — `100.73.241.89` |
-| Public URL | `https://reminder.tail78f4cc.ts.net/` (Tailscale Funnel -> `127.0.0.1:8765`) |
-| Path | `/opt/reminder-service` |
+| SSH | `root@reminder` (tailnet) |
+| URL | `https://reminder.tail78f4cc.ts.net/` (Funnel -> `127.0.0.1:8765`) |
+| Code | `/opt/reminder-service` |
+| Settings | `/etc/reminder.env` (see `.env.example`) |
+| Database | `/var/lib/reminder/reminders.db` |
+| Logs | `journalctl -u reminder` |
 
-The container needs two non-default LXC settings, both already applied in
-`/etc/pve/lxc/108.conf`:
+Update it with `deploy/deploy.sh`, which pushes this checkout and restarts the
+service. It installs `requirements.lock`, the versions the tests ran against;
+after changing `requirements.txt`, rerun the tests and
+`pip freeze > requirements.lock`.
 
-- `features: nesting=1,keyctl=1` — Docker inside an unprivileged container.
-- a bound `/dev/net/tun` (`lxc.cgroup2.devices.allow: c 10:200 rwm` plus the
-  mount entry) — without it Tailscale cannot create its interface.
-
-Updating a deployed instance:
-
-```bash
-ssh root@192.168.1.206
-cd /opt/reminder-service && git pull
-docker compose build && docker compose up -d --force-recreate
-```
-
-A read-only GitHub deploy key is installed at `/root/.ssh/id_ed25519`, so
-`git pull` works without interactive credentials.
+New bot: get a token from [@BotFather](https://t.me/BotFather), message the bot
+once, and find your chat id with
+`curl -s "https://api.telegram.org/bot<TOKEN>/getUpdates"`.
 
 **The dashboard is published to the public internet with no authentication.**
 That is a deliberate choice, made knowingly — anyone with the URL has full
@@ -70,8 +57,8 @@ interval after the last send it becomes `expired`.
 
 Two things count as an acknowledgement, both immediate:
 - Tapping the inline **✅ Done** button.
-- Sending any plain text to the bot — this acks the pending reminder you were
-  most recently nagged about. No intent parsing; replying at all is the signal.
+- Texting "done" (or "ok", "did it", 👍), or replying to the nag message itself.
+  A bare time ("2h", "tomorrow") snoozes; anything else creates a new reminder.
 
 Messages from any chat id other than `CHAT_ID` are logged and ignored.
 
@@ -81,7 +68,7 @@ Messages from any chat id other than `CHAT_ID` are logged and ignored.
 |---|---|---|
 | `BOT_TOKEN` | — | BotFather token; unset disables Telegram |
 | `CHAT_ID` | — | The only chat allowed to talk to the bot |
-| `DB_PATH` | `data/reminders.db` | SQLite file (`/data/reminders.db` in Docker) |
+| `DB_PATH` | `data/reminders.db` | SQLite file (`/var/lib/reminder/reminders.db` in production) |
 | `TICK_SECONDS` | `30` | Scheduler interval |
 | `DEFAULT_RETRY_INTERVAL_MIN` | `15` | Form default |
 | `DEFAULT_MAX_RETRIES` | `4` | Form default |

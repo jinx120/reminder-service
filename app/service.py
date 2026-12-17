@@ -13,6 +13,7 @@ from app.errors import (
 )
 from app.logic import next_occurrence, validate_recurrence
 from app.models import Completion, CompletionOutcome, Notification, Reminder, ReminderStatus
+from app.quickadd import Quick, parse_quick
 from app.timeutil import (
     from_local_naive,
     parse_duration_minutes,
@@ -27,7 +28,7 @@ from app.timeutil import (
 __all__ = [
     "InvalidField", "InvalidRecurrence", "InvalidTime", "ReminderNotFound",
     "ReminderNotPending", "ServiceError", "SnoozeLimitReached",
-    "MUTABLE_FIELDS", "create_reminder", "list_reminders", "get_reminder",
+    "MUTABLE_FIELDS", "create_reminder", "quick_add", "list_reminders", "get_reminder",
     "update_reminder", "delete_reminder", "search_reminders",
     "latest_notification", "ack_reminder", "find_reply_ack_target", "record_send",
     "complete_reminder", "snooze_reminder", "expire_reminder", "due_digest",
@@ -100,6 +101,36 @@ def _validate_status(status: str | None) -> None:
         )
 
 
+def quick_add(
+    session: Session,
+    text: str,
+    *,
+    note: str | None = None,
+    retry_interval_min: int = 15,
+    max_retries: int = 4,
+    tz: str = "UTC",
+    now: datetime | None = None,
+) -> tuple[Reminder, Quick]:
+    """Create a reminder from one sentence. See app/quickadd.py."""
+    now = now or utcnow()
+    quick = parse_quick(text, tz=tz, now=now)
+    if not quick.title:
+        raise InvalidField("What should I remind you about?")
+    reminder = create_reminder(
+        session,
+        title=quick.title[:200],
+        due_at=quick.due_at,
+        note=note,
+        recurrence=quick.recurrence,
+        recur_from=quick.recur_from,
+        retry_interval_min=retry_interval_min,
+        max_retries=max_retries,
+        tz=tz,
+        now=now,
+    )
+    return reminder, quick
+
+
 def list_reminders(
     session: Session, *, status: str | None = None, limit: int | None = None
 ) -> list[Reminder]:
@@ -170,6 +201,7 @@ def update_reminder(
         # sent nothing at all.
         reminder.retry_count = 0
         reminder.last_sent_at = None
+        reminder.anchor_at = None
 
     session.add(reminder)
     session.commit()
@@ -237,7 +269,7 @@ def _resolve_occurrence(
     session.add(
         Completion(
             reminder_id=reminder.id,
-            scheduled_for=reminder.due_at,
+            scheduled_for=reminder.anchor_at or reminder.due_at,
             completed_at=resolved_at,
             outcome=outcome,
         )
@@ -251,11 +283,12 @@ def _resolve_occurrence(
     reminder.due_at = next_occurrence(
         rule=reminder.recurrence,
         recur_from=reminder.recur_from,
-        previous_due=reminder.due_at,
+        previous_due=reminder.anchor_at or reminder.due_at,
         resolved_at=resolved_at,
         now=resolved_at,
         tz=tz,
     )
+    reminder.anchor_at = None
     reminder.status = ReminderStatus.pending.value
     reminder.retry_count = 0
     reminder.last_sent_at = None
@@ -393,6 +426,7 @@ def snooze_reminder(
     if new_due <= now:
         raise InvalidTime(f"Snooze target {duration!r} is not in the future")
 
+    reminder.anchor_at = reminder.anchor_at or reminder.due_at
     reminder.due_at = new_due
     reminder.retry_count = 0
     reminder.last_sent_at = None
