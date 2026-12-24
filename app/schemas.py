@@ -1,6 +1,6 @@
 from pydantic import BaseModel, Field
 
-from app.models import Completion, Notification, Reminder
+from app.models import Completion, Notification, Reminder, Todo
 from app.quickadd import DEFAULT_NAG, describe_nag, describe_repeat
 from app.timeutil import as_utc_iso
 
@@ -143,4 +143,36 @@ def to_detail(
         **to_read(reminder).model_dump(),
         notifications=[to_notification_read(n) for n in notifications],
         completions=[to_completion_read(c) for c in completions],
+    )
+
+
+class TodoCreate(BaseModel):
+    # Lengths are enforced in app/todos.py, so the MCP tools get the same rules.
+    title: str
+    note: str | None = None
+
+
+class TodoUpdate(BaseModel):
+    title: str | None = None
+    note: str | None = None
+    done: bool | None = None
+
+
+class TodoRead(BaseModel):
+    id: int
+    title: str
+    note: str | None
+    done: bool
+    created_at: str
+    completed_at: str | None
+
+
+def to_todo_read(todo: Todo) -> TodoRead:
+    return TodoRead(
+        id=todo.id,
+        title=todo.title,
+        note=todo.note,
+        done=todo.completed_at is not None,
+        created_at=as_utc_iso(todo.created_at),
+        completed_at=as_utc_iso(todo.completed_at),
     )

@@ -12,11 +12,11 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from sqlmodel import select
 
-from app import service
+from app import service, todos
 from app.config import Settings
 from app.db import Database
 from app.errors import ServiceError
-from app.models import Completion, Notification, Reminder
+from app.models import Completion, Notification, Reminder, Todo
 from app.timeutil import as_local_iso, utcnow
 
 
@@ -57,6 +57,24 @@ def _reminder_dict(reminder: Reminder, tz: str) -> dict:
     }
 
 
+def _todo_dict(todo: Todo, tz: str) -> dict:
+    return {
+        "id": todo.id,
+        "title": todo.title,
+        "note": todo.note,
+        "done": todo.completed_at is not None,
+        "created_at": as_local_iso(todo.created_at, tz),
+        "completed_at": as_local_iso(todo.completed_at, tz),
+    }
+
+
+TODO_HINT = (
+    "things the user wants to get round to, with no date. Mention open ones "
+    "gently as waiting whenever there are any, even if not asked; never call "
+    "them due or overdue, and do not push for a time."
+)
+
+
 def build_mcp(db: Database, settings: Settings) -> MCPServer:
     tz = settings.timezone
 
@@ -76,13 +94,19 @@ def build_mcp(db: Database, settings: Settings) -> MCPServer:
     def many(reminders: list[Reminder], **extra) -> dict:
         return envelope(reminders=[_reminder_dict(r, tz) for r in reminders], **extra)
 
+    def open_todos(session) -> list[dict]:
+        return [_todo_dict(t, tz) for t in todos.list_todos(session)]
+
     mcp = MCPServer(
         name="reminders",
         instructions=(
             f"Reminder service. All times are in {tz}. Relative phrasings like "
             "'tomorrow at 9am' or 'in 2 hours' are resolved server-side in that "
             "zone; every result echoes the resolved absolute time, so check it "
-            "before confirming to the user."
+            "before confirming to the user. There is also an undated to-do list "
+            "for things with no particular time. When open_todos in a result is "
+            "not empty, gently mention what is waiting, briefly and without "
+            "pressure: those items are never due or overdue."
         ),
     )
 
@@ -122,11 +146,18 @@ def build_mcp(db: Database, settings: Settings) -> MCPServer:
             )
 
     @mcp.tool(
-        description=f"List reminders, pending by default. Times are in {tz}."
+        description=(
+            f"List reminders, pending by default. Times are in {tz}. The pending "
+            f"list also has open_todos, {TODO_HINT}"
+        )
     )
     def list_reminders(status: str = "pending", limit: int = 50) -> dict:
         with _work(db) as session:
-            return many(service.list_reminders(session, status=status, limit=limit))
+            reminders = service.list_reminders(session, status=status, limit=limit)
+            extra = {}
+            if status == "pending":
+                extra["open_todos"] = open_todos(session)
+            return many(reminders, **extra)
 
     @mcp.tool(
         description=f"One reminder with its notification and completion history. Times are in {tz}."
@@ -249,7 +280,8 @@ def build_mcp(db: Database, settings: Settings) -> MCPServer:
         description=(
             f"What needs attention, split into overdue / due today / upcoming. "
             f"window accepts 'today' (default), 'tomorrow', 'week', 'all', or a "
-            f"phrase like 'in 3 days'. Day boundaries are in {tz}."
+            f"phrase like 'in 3 days'. Day boundaries are in {tz}. The result "
+            f"also has open_todos, {TODO_HINT}"
         )
     )
     def whats_due(window: str = "today") -> dict:
@@ -260,6 +292,65 @@ def build_mcp(db: Database, settings: Settings) -> MCPServer:
                 overdue=[_reminder_dict(r, tz) for r in digest["overdue"]],
                 due_today=[_reminder_dict(r, tz) for r in digest["due_today"]],
                 upcoming=[_reminder_dict(r, tz) for r in digest["upcoming"]],
+                open_todos=open_todos(session),
             )
+
+    # --- to-do list --------------------------------------------------------
+
+    @mcp.tool(
+        description=(
+            "Add an item to the undated to-do list: something to get round to "
+            "with no particular time. It never notifies. Do not ask when it is "
+            "for; if the user does name a time, use create_reminder instead."
+        )
+    )
+    def add_todo(title: str, note: str | None = None) -> dict:
+        with _work(db) as session:
+            todo = todos.create_todo(session, title=title, note=note)
+            return envelope(todo=_todo_dict(todo, tz))
+
+    @mcp.tool(
+        description=(
+            f"The undated to-do list, oldest first: {TODO_HINT} "
+            "include_done=true also returns ticked-off items."
+        )
+    )
+    def list_todos(include_done: bool = False) -> dict:
+        with _work(db) as session:
+            items = todos.list_todos(session, include_done=include_done)
+            return envelope(todos=[_todo_dict(t, tz) for t in items])
+
+    @mcp.tool(
+        description=(
+            "Edit a to-do; only the fields you pass change. An empty note "
+            "removes it. done=false puts a ticked-off item back on the list."
+        )
+    )
+    def update_todo(
+        todo_id: int,
+        title: str | None = None,
+        note: str | None = None,
+        done: bool | None = None,
+    ) -> dict:
+        changes = {
+            key: value
+            for key, value in {"title": title, "note": note, "done": done}.items()
+            if value is not None
+        }
+        with _work(db) as session:
+            todo = todos.update_todo(session, todo_id, changes)
+            return envelope(todo=_todo_dict(todo, tz))
+
+    @mcp.tool(description="Tick a to-do off. It is kept in the done list.")
+    def complete_todo(todo_id: int) -> dict:
+        with _work(db) as session:
+            todo = todos.update_todo(session, todo_id, {"done": True})
+            return envelope(todo=_todo_dict(todo, tz))
+
+    @mcp.tool(description="Delete a to-do permanently.")
+    def delete_todo(todo_id: int) -> dict:
+        with _work(db) as session:
+            todos.delete_todo(session, todo_id)
+            return envelope(deleted=todo_id)
 
     return mcp

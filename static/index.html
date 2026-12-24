@@ -46,9 +46,34 @@
     <details class="group" data-group="done" hidden><summary>Done</summary><div class="cards"></div></details>
   </div>
   <p class="empty" id="empty" hidden>Nothing to remember. Nice.</p>
+
+  <section id="todos" aria-labelledby="todos-heading">
+    <h2 id="todos-heading">To-do — no date, no nagging</h2>
+    <form class="panel" id="todo-form" autocomplete="off">
+      <input id="todo-text" maxlength="200" enterkeyhint="done" aria-label="New to-do"
+             placeholder="something to get round to">
+      <button class="primary" type="submit">Add</button>
+    </form>
+    <div id="todo-open"></div>
+    <details id="todo-done" hidden><summary>Ticked off</summary><div></div></details>
+  </section>
 </main>
 
 <div id="toasts" aria-live="polite"></div>
+
+<dialog id="todo-dialog">
+  <form id="todo-edit-form" method="dialog">
+    <div class="field"><label for="t-title">To-do</label>
+      <input id="t-title" required maxlength="200"></div>
+    <div class="field"><label for="t-note">Note</label>
+      <textarea id="t-note" maxlength="2000"></textarea></div>
+    <div class="actions">
+      <button class="primary" type="submit">Save</button>
+      <button class="ghost" id="todo-cancel" type="button">Cancel</button>
+      <button class="danger" id="todo-delete" type="button">Delete</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="edit-dialog">
   <form id="edit-form" method="dialog">
@@ -85,5 +110,6 @@
 </dialog>
 
 <script src="/app.js"></script>
+<script src="/todos.js"></script>
 </body>
 </html>

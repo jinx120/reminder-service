@@ -22,10 +22,11 @@ from app.errors import (
     ReminderNotPending,
     ServiceError,
     SnoozeLimitReached,
+    TodoNotFound,
 )
 from app.mcp_server import build_mcp
 from app.migrations import migrate
-from app.routers import reminders
+from app.routers import reminders, todos
 from app.scheduler import build_scheduler, log_sender
 
 logging.basicConfig(
@@ -52,6 +53,7 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # covers every subclass, including ones added later.
 ERROR_STATUS = {
     ReminderNotFound: 404,
+    TodoNotFound: 404,
     ReminderNotPending: 409,
     SnoozeLimitReached: 409,
     InvalidRecurrence: 422,
@@ -171,6 +173,7 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     register_error_handlers(app)
     app.include_router(reminders.router)
+    app.include_router(todos.router)
     if settings.mcp_enabled:
         mount_mcp(app)
     else:

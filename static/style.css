@@ -106,3 +106,13 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid var(--l
          border-radius: 10px; padding: 1.25rem; width: min(26rem, 94vw); }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 dialog .actions button.danger { margin-left: auto; }
+
+/* To-do list: a dashed rule and plain cards, so it never reads as a reminder. */
+#todos { margin-top: 2.5rem; border-top: 1px dashed var(--line); }
+#todo-form { display: flex; gap: .5rem; padding: .6rem; margin-bottom: .75rem; }
+#todo-form .primary { width: auto; padding-inline: 1.1rem; }
+.card.todo { border-left-color: var(--line); display: flex; gap: .7rem; align-items: flex-start; }
+.card.todo input[type="checkbox"] { width: 1.2rem; height: 1.2rem; margin: .15rem 0 0; flex: none; }
+.card.todo .body { flex: 1; min-width: 0; }
+.card.todo button { width: auto; flex: none; }
+.card.todo.done .title { text-decoration: line-through; }

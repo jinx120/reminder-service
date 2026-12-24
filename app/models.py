@@ -76,3 +76,20 @@ class Completion(SQLModel, table=True):
     completed_at: datetime = Field(default_factory=utcnow)
     # Plain str column holding the enum value, same rule as `status`.
     outcome: str = Field(default=CompletionOutcome.completed.value, sa_type=String)
+
+
+class Todo(SQLModel, table=True):
+    """Something to get round to, someday.
+
+    Deliberately not a Reminder: there is no due time, so the scheduler never
+    reads this table and nothing here is ever sent or expired.
+    """
+
+    __tablename__ = "todos"
+
+    id: int | None = Field(default=None, primary_key=True)
+    title: str
+    note: str | None = Field(default=None)
+    created_at: datetime = Field(default_factory=utcnow)
+    # NULL means still open.
+    completed_at: datetime | None = Field(default=None)

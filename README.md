@@ -144,6 +144,14 @@ Fixing it properly needs a separate `series_anchor` column (and a `user_version`
 bump), so that snoozing moves only the current occurrence. Until then, prefer
 completing a recurring reminder late over snoozing it.
 
+## To-do list
+
+A separate, undated list for things to get round to (dashboard section below the
+reminders, `/api/todos`, and the MCP tools). Items have text and an optional note,
+no time: the scheduler never reads them and nothing is sent to Telegram. Open
+items are included as `open_todos` in `whats_due` and in the pending
+`list_reminders`, so an assistant can mention them without being asked.
+
 ## Claude connector (MCP)
 
 The service exposes a remote MCP server at `/mcp` over Streamable HTTP.
@@ -152,9 +160,10 @@ Add it in claude.ai under Settings → Connectors → Add custom connector, with
 URL `https://reminder.tail78f4cc.ts.net/mcp`. In Claude Code:
 `claude mcp add --transport http reminders https://reminder.tail78f4cc.ts.net/mcp`.
 
-Nine tools are available: `create_reminder`, `list_reminders`, `get_reminder`,
+Fourteen tools are available. For reminders: `create_reminder`, `list_reminders`, `get_reminder`,
 `update_reminder`, `complete_reminder`, `snooze_reminder`, `delete_reminder`,
-`search_reminders`, `whats_due`. Every tool accepts natural-language times
+`search_reminders`, `whats_due`. For the to-do list: `add_todo`, `list_todos`,
+`update_todo`, `complete_todo`, `delete_todo`. Reminder tools accept natural-language times
 ("tomorrow at 9am", "in 2 hours") resolved in `TIMEZONE`, and every response
 echoes the resolved absolute time.
 

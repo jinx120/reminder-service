@@ -36,6 +36,7 @@ async def test_every_spec_tool_is_registered(mcp):
         "create_reminder", "list_reminders", "get_reminder", "update_reminder",
         "complete_reminder", "snooze_reminder", "delete_reminder",
         "search_reminders", "whats_due",
+        "add_todo", "list_todos", "update_todo", "complete_todo", "delete_todo",
     }
 
 

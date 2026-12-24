@@ -36,3 +36,7 @@ class InvalidTime(ServiceError):
     Deliberately an error rather than a guess: silently scheduling something
     for the wrong day surfaces days later as a missed reminder.
     """
+
+
+class TodoNotFound(ServiceError):
+    """No to-do with that id."""
