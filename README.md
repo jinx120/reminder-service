@@ -15,6 +15,11 @@ Type or text one sentence: `take the bins out every tuesday at 7pm`,
 how it was read; the bot replies with buttons to change it. `app/quickadd.py` is
 the parser and `tests/test_quickadd.py` lists the phrasings it handles.
 
+For a short burst, say how far apart and how many: `turn in phone tomorrow at
+3pm, 8 reminders every 10 minutes then stop`, or `... every 5 minutes until
+done` (up to 100). Tapping **Done** stops the rest. A gap of minutes or hours
+with no count is refused, since repeat rules are daily at most.
+
 ## Deployment
 
 CT 108 `reminder` on Proxmox node **ib250mh** (Debian 13, unprivileged, 1 core /

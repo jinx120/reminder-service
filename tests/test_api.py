@@ -261,3 +261,14 @@ def test_quick_preview_saves_nothing_and_quick_creates(client):
 def test_quick_without_a_subject_or_with_an_impossible_repeat_is_a_422(client):
     assert client.post("/api/quick", json={"text": "tomorrow"}).status_code == 422
     assert client.post("/api/quick/preview", json={"text": "x every 2 hours"}).status_code == 422
+
+
+def test_quick_add_keeps_the_burst_the_sentence_asked_for(client):
+    text = "turn in phone tomorrow at 3pm, 8 reminders every 10 minutes then stop"
+    preview = client.post("/api/quick/preview", json={"text": text}).json()
+    assert preview["nag_text"] == "8 reminders, 10 min apart"
+    saved = client.post("/api/quick", json={"text": text}).json()
+    assert (saved["retry_interval_min"], saved["max_retries"]) == (10, 8)
+    assert saved["nag_text"] == "8 reminders, 10 min apart"
+    plain = client.post("/api/quick", json={"text": "call mom tomorrow at 9"}).json()
+    assert (plain["retry_interval_min"], plain["max_retries"], plain["nag_text"]) == (15, 4, "")

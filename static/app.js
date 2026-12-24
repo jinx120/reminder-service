@@ -154,6 +154,7 @@ async function updatePreview() {
     span(`🕐 ${body.when_text}`),
   );
   if (body.repeat_text) preview.append(span(`🔁 ${body.repeat_text}`));
+  if (body.nag_text) preview.append(span(`🔔 ${body.nag_text}`));
   if (body.assumed) preview.append(span("No time given, so an hour from now", "muted"));
 }
 
@@ -264,6 +265,7 @@ function buildCard(reminder, now) {
     meta.append(span(formatRelative(reminder.due_at, now), "relative"));
   }
   if (reminder.repeat_text) meta.append(span(`🔁 ${reminder.repeat_text}`));
+  if (reminder.nag_text) meta.append(span(`🔔 ${reminder.nag_text}`));
   card.append(meta);
 
   const actions = document.createElement("div");

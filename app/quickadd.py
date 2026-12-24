@@ -36,7 +36,7 @@ _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun",
 _MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
           r"aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)")
 _COUNT_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
-                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "other": 2,
+                "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "other": 2,
                 "couple": 2, "a couple": 2, "a couple of": 2}
 _COUNT = r"(?:\d{1,4}|a\s+couple(?:\s+of)?|an?|one|two|three|four|five|six|seven|eight|nine|ten)"
 _FREQ = {"day": "DAILY", "week": "WEEKLY", "month": "MONTHLY", "year": "YEARLY"}
@@ -55,6 +55,35 @@ _AFTER_DONE = _rx(r"\bafter\s+(?:i(?:'ve|\s+have|'m)?\s+)?"
                   r"(?:finish(?:ed)?|complete[d]?|do|did|done)(?:\s+it)?\b")
 _TOO_OFTEN = _rx(r"\b(?:every|each)\s+(?:\d+\s*|other\s+|half\s+)?(?:an?\s+)?"
                  r"(?:min(?:ute)?s?|hours?|hrs?)\b|\bhourly\b")
+_TOO_OFTEN_MESSAGE = ("The most often a reminder can repeat is every day. For a short burst, "
+                      "say how many times too, like “every 10 minutes, 8 times”.")
+
+# A gap of minutes or hours is not a repeat rule: it is how soon to ask again
+# about the same thing, and it needs a number of times (or "until done").
+# Stored as retry_interval_min / max_retries.
+_GAP_COUNT = (r"(\d{1,4}|half(?:\s+an?)?|other|a\s+couple(?:\s+of)?|an?|"
+              r"one|two|three|four|five|six|seven|eight|nine|ten)")
+_GAP_UNIT = r"(min(?:ute)?s?|m|hours?|hrs?|h)\b"
+_GAP = _rx(rf"\b(?:every|each)\s+(?:{_GAP_COUNT}\s*)?{_GAP_UNIT}(?:\s+apart\b)?"
+           rf"|\b{_GAP_COUNT}[\s-]*{_GAP_UNIT}\s+apart\b"
+           rf"|\b(?:at|in)\s+{_GAP_COUNT}[\s-]*{_GAP_UNIT}[\s-]*intervals\b"
+           r"|\bhourly\b")
+_NAG_TIMES = _rx(r"\b(?:(?:a\s+)?total\s+of\s+)?"
+                 r"(?:(\d{1,4}|a\s+couple(?:\s+of)?|one|two|three|four|five|six|seven|eight|"
+                 r"nine|ten|eleven|twelve)\s*(?:more\s+|separate\s+)?"
+                 r"(?:x|times?|reminders?|nags?|pings?|alerts?|messages?|notifications?)|twice)\b"
+                 r"(?:\s+(?:in\s+)?total\b)?")
+_UNTIL_DONE = _rx(r"\b(?:un)?til\s+(?:(?:i(?:'ve|\s+have|'m)?|it(?:'s|\s+is))\s+)?"
+                  r"(?:done|do|did|finish(?:ed)?|answer|respond|reply|acknowledge|ack)"
+                  r"(?:\s+it)?\b")
+# Words that only glued the phrases above to the sentence.
+_THEN_STOP = _rx(rf"{CUT}[\s,;.]*(?:and\s+then|then|and)\s+(?:stop|quit)\b"
+                 rf"(?=\s*(?:$|[.,!]|{CUT}|after\s+that\b|today\b|tonight\b|tomorrow\b))")
+_NAG_GLUE = _rx(r"\b(?:(?:and\s+)?(?:then\s+)?(?:(?:remind|nag|ping|text|alert|notify|bug)\s+me|"
+                r"(?:send|give)\s+me)|with|for|spaced)"
+                rf"(?=[\s,;.]*{CUT})")
+UNTIL_DONE_TIMES = 100
+DEFAULT_NAG = (15, 4)           # what a reminder gets when nothing is said
 _EVERY_ORDINAL = _rx(r"\b(?:every|each)\s+(\d{1,2})(?:st|nd|rd|th)"
                      r"(?:\s+of\s+(?:the|every|each)\s+month)?\b(?!\s+(?:of\s+)?[a-z]*day)")
 _EVERY_UNIT = _rx(rf"\b(?:every|each|once\s+an?)\s+(?:(\d{{1,3}}|other|two|three|four|five|six)\s+)?"
@@ -113,6 +142,8 @@ class Quick:
     recur_from: str
     assumed: bool               # no time or date was given; we picked one
     has_when: bool              # any date, time or repeat phrase was recognised
+    nag_min: int | None = None      # minutes between asks, when the sentence says
+    nag_times: int | None = None    # how many asks in all, then stop
 
 
 class _Text:
@@ -153,10 +184,52 @@ def _rule(freq: str, interval: int = 1, days: list[str] | None = None) -> str:
     return rule
 
 
+def _take_nag(s: _Text) -> tuple[int | None, int | None]:
+    """"8 reminders every 10 minutes then stop" -> (10, 8)."""
+    gap = s.take(_GAP)
+    if gap is None:
+        return None, None
+    if s.take(_UNTIL_DONE):
+        times = UNTIL_DONE_TIMES
+    elif m := s.take(_NAG_TIMES):
+        times = _count(m[1]) if m[1] else 2
+    else:
+        raise InvalidRecurrence(_TOO_OFTEN_MESSAGE)
+
+    # Whichever branch of _GAP matched, its groups are (count, unit).
+    found = [g for g in gap.groups() if g]
+    unit = found[-1].lower() if found else "hour"       # only "hourly" has none
+    raw = found[0].lower() if len(found) > 1 else None
+    size = 60 if unit.startswith("h") else 1
+    if raw and raw.startswith("half"):
+        every = size // 2
+    else:
+        every = _count(raw) * size
+    if not 1 <= every <= 1440:
+        raise InvalidRecurrence("Reminders can be from 1 minute to 24 hours apart.")
+    if not 1 <= times <= UNTIL_DONE_TIMES:
+        raise InvalidRecurrence(f"I can send from 1 to {UNTIL_DONE_TIMES} reminders.")
+
+    s.text = _THEN_STOP.sub(CUT, s.text)
+    s.text = _NAG_GLUE.sub(CUT, s.text)
+    return every, times
+
+
+def describe_nag(every: int, times: int) -> str:
+    """(10, 8) -> "8 reminders, 10 min apart"."""
+    hours, rest = divmod(every, 60)
+    gap = f"{hours} h" if hours and not rest else f"{every} min"
+    if times == 1:
+        return "reminds once"
+    if times >= UNTIL_DONE_TIMES:
+        return f"every {gap} until done"
+    return f"{times} reminders, {gap} apart"
+
+
 def _take_recurrence(s: _Text) -> tuple[str | None, str | None, int | None]:
     """-> (rule, part of day, day of month)."""
     if s.take(_TOO_OFTEN):
-        raise InvalidRecurrence("The most often a reminder can repeat is every day.")
+        raise InvalidRecurrence(_TOO_OFTEN_MESSAGE)
     if m := s.take(_EVERY_ORDINAL, valid=lambda m: 1 <= int(m[1]) <= 31):
         return _rule("MONTHLY"), None, int(m[1])
     if s.take(_EVERY_WEEKDAY):
@@ -305,6 +378,8 @@ def parse_quick(text: str, *, tz: str, now: datetime | None = None) -> Quick:
     s = _Text(re.sub(r"\s+", " ", text.replace(CUT, "").replace("’", "'")).strip())
 
     after_done = s.take(_AFTER_DONE) is not None
+    # Before the repeat rules, which refuse anything more often than daily.
+    nag_min, nag_times = _take_nag(s)
     rule, part, month_day = _take_recurrence(s)
     relative, exact = _take_relative(s, local_now, rule)
     day, day_part = (None, None) if relative else _take_date(s, today)
@@ -323,7 +398,8 @@ def parse_quick(text: str, *, tz: str, now: datetime | None = None) -> Quick:
 
     def result(local_due: datetime) -> Quick:
         return Quick(title=title, due_at=from_local_naive(local_due, tz), recurrence=rule,
-                     recur_from=recur_from, assumed=not has_when, has_when=has_when)
+                     recur_from=recur_from, assumed=not has_when, has_when=has_when,
+                     nag_min=nag_min, nag_times=nag_times)
 
     if exact or not has_when:
         return result(relative or local_now + timedelta(hours=1))
@@ -366,7 +442,7 @@ def parse_when_phrase(text: str, *, tz: str, now: datetime) -> datetime | None:
         quick = parse_quick(text, tz=tz, now=now)
     except (InvalidRecurrence, InvalidTime):
         return None
-    if quick.title or quick.recurrence or not quick.has_when:
+    if quick.title or quick.recurrence or quick.nag_times or not quick.has_when:
         return None
     return quick.due_at
 

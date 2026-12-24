@@ -1,7 +1,7 @@
 from pydantic import BaseModel, Field
 
 from app.models import Completion, Notification, Reminder
-from app.quickadd import describe_repeat
+from app.quickadd import DEFAULT_NAG, describe_nag, describe_repeat
 from app.timeutil import as_utc_iso
 
 
@@ -32,6 +32,7 @@ class QuickPreview(BaseModel):
     due_at: str
     when_text: str
     repeat_text: str
+    nag_text: str
     assumed: bool
 
 
@@ -86,6 +87,7 @@ class ReminderRead(BaseModel):
     recur_from: str
     snooze_count: int
     repeat_text: str
+    nag_text: str
 
 
 class ReminderDetail(ReminderRead):
@@ -126,6 +128,9 @@ def to_read(reminder: Reminder) -> ReminderRead:
         recur_from=reminder.recur_from,
         snooze_count=reminder.snooze_count,
         repeat_text=describe_repeat(reminder.recurrence),
+        # Only worth saying when it differs from the usual.
+        nag_text=("" if (reminder.retry_interval_min, reminder.max_retries) == DEFAULT_NAG
+                  else describe_nag(reminder.retry_interval_min, reminder.max_retries)),
     )
 
 

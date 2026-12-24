@@ -16,7 +16,13 @@ from app.config import Settings
 from app.db import Database
 from app.errors import ReminderNotFound, ServiceError
 from app.models import Notification, Reminder, ReminderStatus
-from app.quickadd import describe_repeat, describe_when, parse_quick
+from app.quickadd import (
+    DEFAULT_NAG,
+    describe_nag,
+    describe_repeat,
+    describe_when,
+    parse_quick,
+)
 from app.service import (
     ack_reminder,
     delete_reminder,
@@ -46,7 +52,8 @@ HELP = (
     "Just tell me what and when:\n\n"
     "• take the bins out every tuesday at 7pm\n"
     "• call mom tomorrow at 9\n"
-    "• check the oven in 20 minutes\n\n"
+    "• check the oven in 20 minutes\n"
+    "• turn in phone tomorrow at 3pm, 8 reminders 10 minutes apart\n\n"
     "When I remind you, tap a button, say “done”, or say when to "
     "ask again (“2h”, “tomorrow”).\n\n"
     "/list shows what's coming up."
@@ -106,6 +113,8 @@ def _added(reminder: Reminder, tz: str, *, assumed: bool = False) -> str:
     text = f"👍 {reminder.title}\n\n{describe_when(reminder.due_at, tz=tz)}"
     if reminder.recurrence:
         text += f" · 🔁 {describe_repeat(reminder.recurrence)}"
+    if (reminder.retry_interval_min, reminder.max_retries) != DEFAULT_NAG:
+        text += f" · 🔔 {describe_nag(reminder.retry_interval_min, reminder.max_retries)}"
     if assumed:
         text += "\n\nYou didn't say when, so I picked an hour from now. Change it below."
     return text
@@ -261,8 +270,11 @@ async def handle_text(update, context, *, db: Database, settings: Settings) -> N
             later = _LATER.match(text)
             # "later buy milk" is a new reminder, not a snooze.
             wanted = (later[1] if later else text).strip()
-            is_time = (parse_duration_minutes(wanted) is not None
-                       or not parse_quick(wanted, tz=tz, now=now).title)
+            is_time = parse_duration_minutes(wanted) is not None
+            if not is_time:
+                parsed = parse_quick(wanted, tz=tz, now=now)
+                # "8 times, 10 minutes apart" on its own is not a time to snooze to.
+                is_time = not parsed.title and parsed.nag_times is None
             if is_time:
                 if target is None:
                     await reply("What should I remind you about? "

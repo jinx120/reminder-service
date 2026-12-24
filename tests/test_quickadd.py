@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 
 from app.errors import InvalidRecurrence
-from app.quickadd import describe_repeat, describe_when, parse_quick
+from app.quickadd import describe_nag, describe_repeat, describe_when, parse_quick
 
 TZ = "America/Los_Angeles"
 # Thursday 17 Dec 2026, 10:00 in Los Angeles.
@@ -78,6 +78,53 @@ def test_a_pure_time_has_no_title():
 def test_hourly_repeat_is_refused_plainly():
     with pytest.raises(InvalidRecurrence, match="every day"):
         parse_quick("drink water every 2 hours", tz=TZ, now=NOW)
+
+
+@pytest.mark.parametrize("text,title,due,every,times", [
+    ("tomorrow at 3pm turn in phone @ at&t 8 reminders every 10minutes apart then stop",
+     "Turn in phone @ at&t", "12-18 15:00", 10, 8),
+    ("turn in phone tomorrow at 3pm, remind me 8 times, 10 minutes apart",
+     "Turn in phone", "12-18 15:00", 10, 8),
+    ("remind me 3 times every 5 min to stretch at 2pm", "Stretch", "12-17 14:00", 5, 3),
+    ("call mom at 5pm every 15 minutes until done", "Call mom", "12-17 17:00", 15, 100),
+    ("meds at 9pm every half hour 4 times and then stop", "Meds", "12-17 21:00", 30, 4),
+    ("meds at 9pm, twice, 1 hour apart", "Meds", "12-17 21:00", 60, 2),
+    ("water the lawn in 20 minutes, 3 reminders at 10 minute intervals",
+     "Water the lawn", "12-17 10:20", 10, 3),
+    ("move car every 2 hours 3 times and stop by the bank",
+     "Move car and stop by the bank", "12-17 11:00", 120, 3),
+])
+def test_short_bursts(text, title, due, every, times):
+    from app.timeutil import to_local_naive
+    q = parse_quick(text, tz=TZ, now=NOW)
+    assert (q.title, f"{to_local_naive(q.due_at, TZ):%m-%d %H:%M}") == (title, due)
+    assert (q.nag_min, q.nag_times, q.recurrence) == (every, times, None)
+
+
+def test_a_burst_can_ride_on_a_repeat_rule():
+    q = parse_quick("pills every day at 9am, 3 times 10 minutes apart", tz=TZ, now=NOW)
+    assert (q.title, q.recurrence, q.nag_min, q.nag_times) == ("Pills", "FREQ=DAILY", 10, 3)
+
+
+@pytest.mark.parametrize("text", [
+    "drink water every 10 minutes", "x 500 times every 5 minutes", "x 3 times every 30 hours"])
+def test_bursts_outside_the_limits_are_refused(text):
+    with pytest.raises(InvalidRecurrence):
+        parse_quick(text, tz=TZ, now=NOW)
+
+
+def test_nothing_is_said_about_bursts_in_ordinary_sentences():
+    q = parse_quick("practice scales 3 times every day", tz=TZ, now=NOW)
+    assert (q.nag_min, q.nag_times) == (None, None)
+    assert q.title == "Practice scales 3 times"
+
+
+@pytest.mark.parametrize("every,times,text", [
+    (10, 8, "8 reminders, 10 min apart"), (60, 2, "2 reminders, 1 h apart"),
+    (15, 100, "every 15 min until done"), (15, 1, "reminds once"),
+])
+def test_describe_nag(every, times, text):
+    assert describe_nag(every, times) == text
 
 
 @pytest.mark.parametrize("text", [

@@ -123,8 +123,9 @@ def quick_add(
         note=note,
         recurrence=quick.recurrence,
         recur_from=quick.recur_from,
-        retry_interval_min=retry_interval_min,
-        max_retries=max_retries,
+        # What the sentence asked for beats the defaults.
+        retry_interval_min=quick.nag_min or retry_interval_min,
+        max_retries=quick.nag_times or max_retries,
         tz=tz,
         now=now,
     )

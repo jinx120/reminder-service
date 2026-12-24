@@ -20,7 +20,7 @@ from app.schemas import (
     to_detail,
     to_read,
 )
-from app.quickadd import describe_repeat, describe_when, parse_quick
+from app.quickadd import describe_nag, describe_repeat, describe_when, parse_quick
 from app.timeutil import as_local_iso, as_utc_iso, utcnow
 
 router = APIRouter(prefix="/api", tags=["reminders"])
@@ -90,6 +90,7 @@ def preview_quick(payload: QuickText, settings: Settings = Depends(get_settings)
         due_at=as_utc_iso(quick.due_at),
         when_text=describe_when(quick.due_at, tz=settings.timezone),
         repeat_text=describe_repeat(quick.recurrence),
+        nag_text=describe_nag(quick.nag_min, quick.nag_times) if quick.nag_times else "",
         assumed=quick.assumed,
     )
 
